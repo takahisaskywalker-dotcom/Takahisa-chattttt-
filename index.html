@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>タカヒサのチャットルーム</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb}
+*{box-sizing:border-box}body{margin:0;padding:18px;max-width:760px;margin:auto}
+.card{background:white;border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 4px 18px #18294b12}
+h1{font-size:25px;margin:8px 0}h2{font-size:18px;margin:0 0 12px}
+p{line-height:1.55;color:#526078}input,button{font:inherit;border-radius:12px;padding:13px;border:1px solid #cbd5e1;width:100%;margin:6px 0}
+button{border:0;background:#315fe8;color:white;font-weight:700}button.secondary{background:#e8edfa;color:#21335f}
+button:disabled{opacity:.5}#chat{display:none}#messages{height:48vh;min-height:250px;overflow:auto;background:#f6f8fc;border-radius:12px;padding:10px}
+.msg{background:white;border-radius:12px;padding:9px 11px;margin:8px 0;overflow-wrap:anywhere}
+.msg b{font-size:13px;color:#315fe8}.msg small{display:block;color:#8792a5;margin-top:3px}
+.row{display:flex;gap:8px}.row input{flex:1;min-width:0}.row button{width:100px}
+.code{font-size:32px;font-weight:800;letter-spacing:5px;text-align:center;color:#244ed4}
+#status{font-size:13px;color:#68758c;min-height:20px}
+.warning{font-size:12px;background:#fff8e8;padding:10px;border-radius:10px;color:#77531b}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>💬 タカヒサのチャットルーム</h1>
+<p>ニックネームと6桁のルームコードで友達と話そう！</p>
+<div id="setup">
+<input id="nickname" maxlength="16" placeholder="ニックネーム（16文字まで）">
+<button id="createBtn">新しいルームを作る</button>
+<hr style="border:0;border-top:1px solid #e5eaf2;margin:16px 0">
+<input id="roomInput" inputmode="numeric" maxlength="6" placeholder="友達の6桁コード">
+<button class="secondary" id="joinBtn">コードで参加する</button>
+</div>
+<div id="roomInfo" style="display:none">
+<p>ルームコード（友達に教えてね）</p><div class="code" id="roomCode"></div>
+<button class="secondary" id="copyBtn">コードをコピー</button>
+</div>
+<div id="status">接続準備中…</div>
+</div>
+<div class="card" id="chat">
+<h2>トーク 💬</h2>
+<div id="messages"></div>
+<div class="row"><input id="messageInput" maxlength="500" placeholder="メッセージを入力"><button id="sendBtn">送信</button></div>
+<button class="secondary" id="leaveBtn">ルームを退出</button>
+</div>
+<div class="card warning">
+この試作品はFirebaseを使って通信するよ。ルームコードは合言葉程度の簡易なものなので、住所・本名・学校名・電話番号・パスワードなどは送らないでね。
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+/*
+  Firebase Consoleで作ったプロジェクトのWebアプリ設定をここに貼り付けてね。
+  apiKey等はFirebaseのWeb設定に表示される値。
+*/
+const firebaseConfig = {
+  apiKey: "ここを自分のapiKeyに置き換える",
+  authDomain: "ここを自分のauthDomainに置き換える",
+  databaseURL: "ここを自分のdatabaseURLに置き換える",
+  projectId: "ここを自分のprojectIdに置き換える",
+  storageBucket: "ここを自分のstorageBucketに置き換える",
+  messagingSenderId: "ここを自分のmessagingSenderIdに置き換える",
+  appId: "ここを自分のappIdに置き換える"
+};
+
+const $ = id => document.getElementById(id);
+let db=null, currentRoom=null, messageListener=null, myUid=null;
+function status(t){$("status").textContent=t}
+function validConfig(){
+  return firebaseConfig.apiKey !== "ここを自分のapiKeyに置き換える" &&
+         firebaseConfig.databaseURL.startsWith("https://") &&
+         firebaseConfig.projectId !== "ここを自分のprojectIdに置き換える";
+}
+function makeCode(){return String(Math.floor(100000+Math.random()*900000))}
+async function boot(){
+  if(!validConfig()){status("Firebase設定がまだだよ。READMEの手順で設定してね。");$("createBtn").disabled=true;$("joinBtn").disabled=true;return}
+  try{
+    firebase.initializeApp(firebaseConfig);
+    await firebase.auth().signInAnonymously();
+    myUid=firebase.auth().currentUser.uid;
+    db=firebase.database();
+    status("接続できたよ！ルームを作るか、コードで参加してね。");
+  }catch(e){status("接続エラー: "+e.message)}
+}
+function nick(){return $("nickname").value.trim().slice(0,16)}
+async function createRoom(){
+  if(!db)return; if(!nick()){alert("ニックネームを入力してね");return}
+  $("createBtn").disabled=true;
+  try{
+    let code, ref;
+    for(let i=0;i<8;i++){code=makeCode();ref=db.ref("rooms/"+code);const s=await ref.once("value");if(!s.exists())break;code=null}
+    if(!code)throw new Error("コードを作れなかったよ。もう一度試してね");
+    await ref.set({createdAt:firebase.database.ServerValue.TIMESTAMP,createdBy:myUid});
+    await ref.child("members/"+myUid).set({name:nick(),joinedAt:firebase.database.ServerValue.TIMESTAMP});
+    enterRoom(code);
+  }catch(e){status("ルーム作成エラー: "+e.message);$("createBtn").disabled=false}
+}
+async function joinRoom(){
+  if(!db)return;if(!nick()){alert("ニックネームを入力してね");return}
+  const code=$("roomInput").value.replace(/\D/g,"");
+  if(!/^\d{6}$/.test(code)){alert("6桁の数字を入力してね");return}
+  $("joinBtn").disabled=true;
+  try{
+    const ref=db.ref("rooms/"+code), s=await ref.once("value");
+    if(!s.exists())throw new Error("そのルームは見つからないよ。コードを確認してね");
+    await ref.child("members/"+myUid).set({name:nick(),joinedAt:firebase.database.ServerValue.TIMESTAMP});
+    enterRoom(code);
+  }catch(e){status(e.message);$("joinBtn").disabled=false}
+}
+function enterRoom(code){
+  currentRoom=code;$("setup").style.display="none";$("roomInfo").style.display="block";$("roomCode").textContent=code;$("chat").style.display="block";
+  status("ルーム "+code+" に参加中");
+  const msgs=db.ref("rooms/"+code+"/messages").limitToLast(100);
+  if(messageListener)msgs.off("child_added",messageListener);
+  messageListener=s=>{const m=s.val();if(!m)return;const div=document.createElement("div");div.className="msg";const b=document.createElement("b");b.textContent=m.name||"だれか";const body=document.createElement("div");body.textContent=m.text||"";const small=document.createElement("small");small.textContent=m.time?new Date(m.time).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"}):"";div.append(b,body,small);$("messages").appendChild(div);$("messages").scrollTop=$("messages").scrollHeight};
+  msgs.on("child_added",messageListener);
+}
+async function send(){
+  const text=$("messageInput").value.trim();if(!text||!currentRoom)return;
+  $("sendBtn").disabled=true;
+  try{await db.ref("rooms/"+currentRoom+"/messages").push({uid:myUid,name:nick(),text:text,time:firebase.database.ServerValue.TIMESTAMP});$("messageInput").value=""}
+  catch(e){status("送信できなかったよ: "+e.message)}
+  $("sendBtn").disabled=false;
+}
+async function leave(){
+  if(currentRoom&&db){await db.ref("rooms/"+currentRoom+"/members/"+myUid).remove().catch(()=>{});}
+  location.reload();
+}
+$("createBtn").addEventListener("click",createRoom);
+$("joinBtn").addEventListener("click",joinRoom);
+$("sendBtn").addEventListener("click",send);
+$("messageInput").addEventListener("keydown",e=>{if(e.key==="Enter")send()});
+$("leaveBtn").addEventListener("click",leave);
+$("copyBtn").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(currentRoom);status("コードをコピーしたよ！")}catch(e){status("コードを長押ししてコピーしてね")}});
+boot();
+</script>
+</body>
+</html>
